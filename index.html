@@ -528,7 +528,7 @@ $('loadCode').addEventListener('click',()=>{
   catch(e){$('codeMsg').textContent="That code didn't work. Copy it again and paste the whole thing."}});
 
 // Sync (Firestore REST, one document per sync code)
-const FB={projectId:'',apiKey:''};
+const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc-d9w'};
 {
   const CK=KEY+'.code',ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
