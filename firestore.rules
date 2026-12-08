@@ -17,9 +17,11 @@ service cloud.firestore {
     match /families/{id} {
       allow get: if id.size() == 64;
       allow create, update: if id.size() == 64
-        && request.resource.data.keys().hasOnly(['members'])
-        && request.resource.data.members is map
-        && request.resource.data.members.size() <= 20;
+        && request.resource.data.keys().hasOnly(['members', 'items'])
+        && request.resource.data.get('members', {}) is map
+        && request.resource.data.get('members', {}).size() <= 20
+        && request.resource.data.get('items', {}) is map
+        && request.resource.data.get('items', {}).size() <= 200;
       allow list, delete: if false;
     }
   }

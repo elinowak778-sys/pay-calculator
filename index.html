@@ -261,7 +261,7 @@ td.nw{white-space:nowrap;font-weight:500}
     <div class="panel">
       <h2>Family calendar</h2>
       <div id="famOff">
-        <p class="hint" style="margin-top:0">Put everyone's paydays and bills on one calendar. Each person keeps their own details and the calendar shows them all together.</p>
+        <p class="hint" style="margin-top:0">A separate calendar for things you share, like rent, power or a holiday fund. Your personal calendar stays just yours.</p>
         <label for="myName">Your name</label>
         <input id="myName" placeholder="e.g. Eli" autocomplete="given-name">
         <button type="button" class="add" id="famCreate" style="border-style:solid;color:#fff;background:var(--a);border-color:var(--a)">Create a family</button>
@@ -274,17 +274,35 @@ td.nw{white-space:nowrap;font-weight:500}
         <p class="hint">Send this to the people you want on the calendar. They open the app, go to Family and join with it.</p>
         <label>Members</label>
         <div class="shifts" id="famMembers"></div>
-        <button type="button" class="add" id="famLeave">Leave this family</button>
+        <p class="hint">Nothing from your personal calendar is shared. The family calendar only shows what's added here.</p>
       </div>
       <p class="hint" id="famMsg" aria-live="polite"></p>
-      <p class="hint">Shared: your name, paydays with amounts, and bills. Not shared: your goals, shifts or job settings.</p>
+    </div>
+    <div class="panel" id="famItems" hidden>
+      <h2>Family income</h2>
+      <p class="hint" style="margin-top:0">Pay or money coming in that the family plans with. Anyone in the family can add or change these.</p>
+      <div class="bills" id="fInc"></div>
+      <button type="button" class="add" id="fAddInc">Add income</button>
+      <h2 style="margin-top:22px">Shared bills</h2>
+      <div class="bills" id="fBills"></div>
+      <button type="button" class="add" id="fAddBill">Add shared bill</button>
+    </div>
+    <div class="panel" id="famGoalsP" hidden>
+      <h2>Shared goals</h2>
+      <div class="shifts" id="fGoals"></div>
+      <button type="button" class="add" id="fAddGoal">Add shared goal</button>
+      <button type="button" class="add" id="famLeave" style="margin-top:18px">Leave this family</button>
     </div>
   </section>
   <section class="out" aria-live="polite">
     <div class="figs" id="ffigs"></div>
     <div class="card">
-      <div class="calhead"><h2>Everyone's paydays and bills</h2><div class="legend" id="fLegend"></div></div>
+      <div class="calhead"><h2>Family calendar</h2><div class="legend" id="fLegend"></div></div>
       <div class="cal" id="fcal"></div>
+    </div>
+    <div class="card">
+      <h3>Shared goals</h3>
+      <div class="gl" id="fGoalOut"></div>
     </div>
     <div class="card">
       <h3>Coming up</h3>
@@ -350,9 +368,9 @@ function events(endDay){
 
 const FREQ={once:'Once',week:'Weekly',fortnight:'Fortnightly',month:'Monthly',quarter:'Every 3 months',year:'Yearly'};
 const addM=(n,m)=>{const t=new Date(n*DAY),y=t.getUTCFullYear(),mo=t.getUTCMonth()+m,d=t.getUTCDate(),dim=new Date(Date.UTC(y,mo+1,0)).getUTCDate();return Math.round(Date.UTC(y,mo,Math.min(d,dim))/DAY)};
-function billDates(from,to){
+function billDates(from,to,list){
   const out=[];
-  (S.bills||[]).forEach((b,bi)=>{
+  (list||S.bills||[]).forEach((b,bi)=>{
     if(!b.d)return;const st=dn(b.d),amt=+b.amt||0;
     const step={week:7,fortnight:14}[b.f],mm={month:1,quarter:3,year:12}[b.f];
     if(step){for(let d=st+Math.max(0,Math.ceil((from-st)/step))*step;d<=to;d+=step)out.push({d,bi,name:b.name,amt})}
@@ -585,77 +603,102 @@ const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc
 }
 
 // Family calendar (Firestore REST, one document per family code)
+// members.<id>: {name, at}   items.<id>: {k:'inc'|'bill'|'goal', ...}
 {
   const ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',COL=['#2f55f5','#f0533a','#0f9d8a','#c026d3','#d97706','#6d4aff','#e11d74','#0284c7'];
   const norm=c=>c.toUpperCase().replace(/[^A-Z0-9]/g,''),fmt=c=>c.match(/.{1,4}/g).join('-');
+  const rid=()=>'i'+[...crypto.getRandomValues(new Uint8Array(8))].map(b=>ABC[b%32]).join('').toLowerCase();
   const hash=async c=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('fam1:'+c)))].map(b=>b.toString(16).padStart(2,'0')).join('');
   const url=(id,q='')=>`https://firestore.googleapis.com/v1/projects/${FB.projectId}/databases/(default)/documents/families/${id}?key=${FB.apiKey}${q}`;
   const ready=FB.projectId&&FB.apiKey&&window.crypto?.subtle;
-  let members={},timer=null;
+  let members={},items={},timer=null,itemT={};
   const msg=t=>{$('famMsg').textContent=t};
   const me=()=>S.memberId||(S.memberId='m'+[...crypto.getRandomValues(new Uint8Array(8))].map(b=>ABC[b%32]).join('').toLowerCase());
   function summary(){
-    const end=TODAY+182,{ev}=events(end),v=e=>S.tax?e.net:e.gross;
-    return{name:S.myName||'Me',at:Date.now(),
-      pays:ev.filter(e=>e.d>=TODAY-14&&e.d<=end).map(e=>({d:e.d,a:Math.round(v(e)*100)/100,j:e.src==='A'?(S.nameA||'Job A'):(S.nameB||'Job B')})),
-      bills:billDates(TODAY-14,end).map(b=>({d:b.d,a:b.amt,n:b.name||'Bill'}))};
+    return{name:S.myName||'Me',at:Date.now()};
   }
-  async function publish(){
-    if(!S.familyCode)return;
-    const id=await hash(S.familyCode),mid=me();
-    const r=await fetch(url(id,'&updateMask.fieldPaths=members.'+mid),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{members:{mapValue:{fields:{[mid]:{stringValue:JSON.stringify(summary())}}}}}})});
+  async function put(field,key,val){
+    const id=await hash(S.familyCode);
+    const f=val==null?{}:{[key]:{stringValue:JSON.stringify(val)}};
+    const r=await fetch(url(id,`&updateMask.fieldPaths=${field}.${key}`),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{[field]:{mapValue:{fields:f}}}})});
     if(!r.ok)throw new Error('fam '+r.status);
   }
+  const publish=()=>S.familyCode?put('members',me(),summary()):Promise.resolve();
+  const saveItem=(k,now)=>{clearTimeout(itemT[k]);const go=()=>put('items',k,items[k]??null).catch(()=>msg("Couldn't save to the family calendar. Check your connection."));if(now)go();else itemT[k]=setTimeout(go,900)};
   async function pull(){
     if(!S.familyCode)return;
     try{
       const r=await fetch(url(await hash(S.familyCode)),{cache:'no-store'});
-      if(r.status===404){members={};draw();return}
+      if(r.status===404){members={};items={};draw(true);return}
       if(!r.ok)throw 0;
-      const f=(await r.json()).fields?.members?.mapValue?.fields||{};members={};
-      for(const k in f){try{members[k]=JSON.parse(f[k].stringValue)}catch(e){}}
-      msg('');draw();
+      const j=(await r.json()).fields||{},pm=j.members?.mapValue?.fields||{},pi=j.items?.mapValue?.fields||{};
+      members={};for(const k in pm){try{members[k]=JSON.parse(pm[k].stringValue)}catch(e){}}
+      const ae=document.activeElement,editing=ae&&ae.closest&&ae.closest('#famItems,#famGoalsP');
+      const ni={};for(const k in pi){try{ni[k]=JSON.parse(pi[k].stringValue)}catch(e){}}
+      if(!editing){items=ni}
+      msg('');draw(!editing);
     }catch(e){msg("Couldn't load the family calendar right now.")}
   }
-  function draw(){
-    const on=!!S.familyCode;$('famOff').hidden=on;$('famOn').hidden=!on;$('myName').value=S.myName||'';
+  function editors(){
+    const bills=Object.entries(items).filter(([k,x])=>x.k==='bill'),goals=Object.entries(items).filter(([k,x])=>x.k==='goal'),inc=Object.entries(items).filter(([k,x])=>x.k==='inc');
+    const row=([k,x],ph)=>`<div class="bill"><input data-i="${k}" data-f="name" value="${esc(x.name||'')}" aria-label="Name" placeholder="${ph}"><input type="number" data-i="${k}" data-f="amt" value="${esc(x.amt??'')}" min="0" step="0.01" inputmode="decimal" aria-label="Amount"><button type="button" class="x" data-del="${k}" aria-label="Remove">×</button><div class="bd"><input type="date" data-i="${k}" data-f="d" value="${esc(x.d||'')}" aria-label="Next date"><select data-i="${k}" data-f="f" aria-label="Repeats">${Object.entries(FREQ).map(([v,t])=>`<option value="${v}"${x.f===v?' selected':''}>${t}</option>`).join('')}</select></div></div>`;
+    $('fInc').innerHTML=inc.length?inc.map(e=>row(e,'e.g. Eli pay')).join(''):'<div class="empty">No family income yet.</div>';
+    $('fBills').innerHTML=bills.length?bills.map(e=>row(e,'e.g. Rent')).join(''):'<div class="empty">No shared bills yet.</div>';
+    const _unused=bills.length?bills.map(([k,x])=>`<div class="bill"><input data-i="${k}" data-f="name" value="${esc(x.name||'')}" aria-label="Bill name" placeholder="e.g. Rent"><input type="number" data-i="${k}" data-f="amt" value="${esc(x.amt??'')}" min="0" step="0.01" inputmode="decimal" aria-label="Amount"><button type="button" class="x" data-del="${k}" aria-label="Remove bill">×</button><div class="bd"><input type="date" data-i="${k}" data-f="d" value="${esc(x.d||'')}" aria-label="Next due"><select data-i="${k}" data-f="f" aria-label="Repeats">${Object.entries(FREQ).map(([v,t])=>`<option value="${v}"${x.f===v?' selected':''}>${t}</option>`).join('')}</select></div></div>`).join(''):'<div class="empty">No shared bills yet.</div>';
+    $('fGoals').innerHTML=goals.length?goals.map(([k,x])=>`<div class="bill"><input data-i="${k}" data-f="name" value="${esc(x.name||'')}" aria-label="Goal name" placeholder="e.g. Holiday"><input type="number" data-i="${k}" data-f="amt" value="${esc(x.amt??'')}" min="0" step="1" inputmode="decimal" aria-label="Target"><button type="button" class="x" data-del="${k}" aria-label="Remove goal">×</button><div class="bd"><label style="margin:0;align-self:center">Saved so far ($)</label><input type="number" data-i="${k}" data-f="saved" value="${esc(x.saved??0)}" min="0" step="1" inputmode="decimal" aria-label="Saved so far"></div></div>`).join(''):'<div class="empty">No shared goals yet.</div>';
+  }
+  function draw(rebuild){
+    const on=!!S.familyCode;$('famOff').hidden=on;$('famOn').hidden=!on;$('famItems').hidden=!on;$('famGoalsP').hidden=!on;
+    $('myName').value=S.myName||'';
     if(on)$('famCode').textContent=fmt(S.familyCode);
     if(on&&S.memberId)members[S.memberId]=summary();
+    if(rebuild!==false)editors();
     const ids=Object.keys(members).sort((a,b)=>(members[a].name||'').localeCompare(members[b].name||''));
     const col={};ids.forEach((k,i)=>col[k]=COL[i%COL.length]);
     const nm=k=>String(members[k].name||'Someone');
-    $('famMembers').innerHTML=ids.map(k=>`<div class="mem"><b><i class="dot" style="background:${col[k]}"></i>${esc(nm(k))}${k===S.memberId?' (you)':''}</b><span>${members[k].at?'updated '+nice(Math.round(Date.UTC(new Date(members[k].at).getFullYear(),new Date(members[k].at).getMonth(),new Date(members[k].at).getDate())/DAY)):''}</span></div>`).join('');
-    $('fLegend').innerHTML=ids.map(k=>`<span><i class="dot" style="background:${col[k]}"></i><b>${esc(nm(k))}</b></span>`).join('')+'<span><i class="dot" style="box-shadow:inset 0 0 0 1.5px var(--mute)"></i>bill</span>';
+    $('famMembers').innerHTML=ids.map(k=>`<div class="mem"><b><i class="dot" style="background:${col[k]}"></i>${esc(nm(k))}${k===S.memberId?' (you)':''}</b></div>`).join('');
+    $('fLegend').innerHTML='<span><i class="dot da"></i>income</span><span><i class="dot" style="box-shadow:inset 0 0 0 1.5px var(--mute)"></i>bill</span>';
     const end=TODAY+S.weeks*7,all=[];
-    for(const k of ids){for(const p of members[k].pays||[])all.push({d:+p.d,a:+p.a||0,k,t:'p',n:p.j});for(const b of members[k].bills||[])all.push({d:+b.d,a:+b.a||0,k,t:'b',n:b.n})}
+    for(const b of billDates(TODAY-7,TODAY+182,Object.values(items).filter(x=>x.k==='inc')))all.push({d:b.d,a:b.amt,t:'p',n:b.name||'Income'});
+    const blist=Object.values(items).filter(x=>x.k==='bill');
+    for(const b of billDates(TODAY-7,TODAY+182,blist))all.push({d:b.d,a:b.amt,t:'b',n:b.name||'Bill'});
     all.sort((x,y)=>x.d-y.d||(x.t<y.t?1:-1));
     const up=all.filter(e=>e.d>=TODAY&&e.d<=end),in4=up.filter(e=>e.d<TODAY+28);
     const sum=(l,t)=>l.filter(e=>e.t===t).reduce((s,e)=>s+e.a,0);
-    $('ffigs').innerHTML=[['Family pay, next 4 weeks',short(sum(in4,'p')),ids.length+(ids.length===1?' person':' people')],['Bills, next 4 weeks',short(sum(in4,'b')),in4.filter(e=>e.t==='b').length+' bills'],['Left, next 4 weeks',short(sum(in4,'p')-sum(in4,'b')),'pay minus bills']]
+    const goals=Object.values(items).filter(x=>x.k==='goal'),gT=goals.reduce((s,g)=>s+(+g.amt||0),0),gS=goals.reduce((s,g)=>s+Math.min(+g.saved||0,+g.amt||0),0);
+    $('ffigs').innerHTML=[['Left, next 4 weeks',short(sum(in4,'p')-sum(in4,'b')),short(sum(in4,'p'))+' in, '+short(sum(in4,'b'))+' in bills'],['Bills, next 4 weeks',short(sum(in4,'b')),in4.filter(e=>e.t==='b').length+' bills'],['Shared goals',gT?Math.round(gS/gT*100)+'%':'–',gT?short(gS)+' of '+short(gT):'none yet']]
       .map(([k,n,s],i)=>`<div class="fig${i?'':' hero'}"><div class="k">${k}</div><div class="num">${n}</div><div class="s">${s}</div></div>`).join('');
     const start=TODAY-((wd(TODAY)+6)%7),days=Math.ceil((end-start+1)/7)*7,by={};
     for(const e of all)(by[e.d]=by[e.d]||[]).push(e);
     let h=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(x=>`<div class="h">${x}</div>`).join('');
     for(let d=start;d<start+days;d++){const t=new Date(d*DAY),dd=t.getUTCDate(),f=dd===1||d===start;
-      h+=`<div class="day${d===TODAY?' today':''}${d<TODAY?' past':''}"><span class="d${f?' m':''}">${f?MO[t.getUTCMonth()]+' ':''}${dd}</span>${(by[d]||[]).map(e=>e.t==='p'?`<span class="chip F" style="background:${col[e.k]}" title="${esc(nm(e.k))}">${short(e.a)}</span>`:`<span class="chip billc" style="box-shadow:inset 0 0 0 1.5px ${col[e.k]}" title="${esc(nm(e.k)+': '+e.n)}">−${short(e.a)}</span>`).join('')}</div>`}
+      h+=`<div class="day${d===TODAY?' today':''}${d<TODAY?' past':''}"><span class="d${f?' m':''}">${f?MO[t.getUTCMonth()]+' ':''}${dd}</span>${(by[d]||[]).map(e=>e.t==='p'?`<span class="chip A" title="${esc(e.n)}">${short(e.a)}</span>`:`<span class="chip billc" title="${esc(e.n)}">−${short(e.a)}</span>`).join('')}</div>`}
     $('fcal').innerHTML=h;
-    $('fList').innerHTML=up.length?up.map(e=>`<tr><td class="nw">${nice(e.d)}</td><td><span class="tag"><i class="dot" style="background:${col[e.k]}"></i>${esc(nm(e.k))} <span style="color:var(--mute)">${esc(e.t==='p'?'pay, '+e.n:e.n)}</span></span></td><td class="r${e.t==='b'?' neg':''}">${e.t==='b'?'−':''}${money(e.a)}</td></tr>`).join(''):'<tr><td colspan="3"><div class="empty">'+(on?'Nothing coming up yet.':'Create or join a family to see the shared calendar.')+'</div></td></tr>';
+    $('fGoalOut').innerHTML=goals.length?goals.map(g=>{const a=+g.amt||0,sv=+g.saved||0,p=a?Math.min(100,sv/a*100):0;return`<div class="gi${sv>=a&&a?' done':''}"><b>${esc(g.name||'Goal')}</b><span class="when">${a?Math.round(p)+'%':''}</span><span class="sub">${money(sv)} of ${money(a)}</span><span></span><div class="bar"><i style="width:${p}%"></i></div></div>`}).join(''):'<div class="empty">'+(on?'Add a shared goal on the left.':'Create or join a family first.')+'</div>';
+    $('fList').innerHTML=up.length?up.map(e=>`<tr><td class="nw">${nice(e.d)}</td><td>${e.t==='p'?`<span class="tag"><i class="dot da"></i>${esc(e.n)}</span>`:esc(e.n)}</td><td class="r${e.t==='b'?' neg':''}">${e.t==='b'?'−':''}${money(e.a)}</td></tr>`).join(''):'<tr><td colspan="3"><div class="empty">'+(on?'Nothing coming up yet.':'Create or join a family to see the shared calendar.')+'</div></td></tr>';
   }
   window.famSoon=()=>{if(!S.familyCode||!ready)return;clearTimeout(timer);timer=setTimeout(()=>publish().catch(()=>{}),1500)};
   window.famShown=()=>{draw();if(ready)pull()};
   if(!ready){$('famOff').hidden=true;$('famOn').hidden=true;msg('The family calendar needs sync to be set up first.')}
   else{
     draw();if(S.familyCode){publish().then(pull).catch(()=>pull())}
-    setInterval(()=>{if(document.visibilityState==='visible'&&!$('viewFam').hidden)pull()},30000);
+    setInterval(()=>{if(document.visibilityState==='visible'&&!$('viewFam').hidden)pull()},20000);
     $('myName').addEventListener('input',()=>{S.myName=$('myName').value;changed()});
     const join=async c=>{if(!S.myName){msg('Add your name first so others know who you are.');$('myName').focus();return}
-      S.familyCode=c;me();changed();msg('Joining…');try{await publish();await pull();msg('You\'re in. Your paydays and bills are on the calendar.')}catch(e){msg("Couldn't reach the family calendar. Try again.");S.familyCode='';changed();draw()}};
+      S.familyCode=c;me();changed();msg('Joining…');try{await publish();await pull();msg("You're in.")}catch(e){msg("Couldn't reach the family calendar. Try again.");S.familyCode='';changed();draw()}};
     $('famCreate').addEventListener('click',()=>join([...crypto.getRandomValues(new Uint8Array(12))].map(b=>ABC[b%32]).join('')));
     $('famJoin').addEventListener('click',()=>{const c=norm($('famIn').value);if(c.length<12){msg('That code looks too short.');return}$('famIn').value='';join(c)});
     $('famCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(fmt(S.familyCode));msg('Code copied.')}catch(e){msg('Select the code above to copy it.')}});
+    for(const box of['fInc','fBills','fGoals']){
+      $(box).addEventListener('input',e=>{const t=e.target,k=t.dataset.i;if(!k||!items[k])return;const f=t.dataset.f;items[k]={...items[k],[f]:t.type==='number'?+t.value:t.value};saveItem(k);draw(false)});
+      $(box).addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(!b)return;const k=b.dataset.del;delete items[k];saveItem(k,true);draw()});
+    }
+    $('fAddInc').addEventListener('click',()=>{const k=rid();items[k]={k:'inc',name:'',amt:0,d:ds(TODAY),f:'fortnight'};saveItem(k,true);draw();$('fInc').querySelector(`[data-i="${k}"]`)?.focus()});
+    $('fAddBill').addEventListener('click',()=>{const k=rid();items[k]={k:'bill',name:'',amt:0,d:ds(TODAY),f:'month'};saveItem(k,true);draw();$('fBills').querySelector(`[data-i="${k}"]`)?.focus()});
+    $('fAddGoal').addEventListener('click',()=>{const k=rid();items[k]={k:'goal',name:'',amt:1000,saved:0};saveItem(k,true);draw();$('fGoals').querySelector(`[data-i="${k}"]`)?.focus()});
     $('famLeave').addEventListener('click',async()=>{
-      try{const id=await hash(S.familyCode);await fetch(url(id,'&updateMask.fieldPaths=members.'+me()),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{members:{mapValue:{fields:{}}}}})})}catch(e){}
-      S.familyCode='';members={};changed();draw();msg('You left the family.')});
+      try{await put('members',me(),null)}catch(e){}
+      S.familyCode='';members={};items={};changed();draw();msg('You left the family.')});
   }
 }
 
