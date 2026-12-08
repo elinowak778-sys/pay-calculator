@@ -122,6 +122,10 @@ td.nw{white-space:nowrap;font-weight:500}
 .bills{display:grid;gap:8px;margin-top:4px}
 .chip.billc{background:none;box-shadow:inset 0 0 0 1.5px var(--mute);color:var(--mute);font-weight:500}
 .neg{color:var(--b);font-weight:600}
+.mem{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;background:var(--zone)}
+.mem b{display:flex;align-items:center;gap:8px;font-weight:600}
+.mem span{color:var(--mute);font-size:13.5px;white-space:nowrap}
+.chip.F{color:#fff}
 @media(prefers-reduced-motion:no-preference){.bar i{transition:width .5s ease}}
 @media(max-width:980px){.figs{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.fig.hero{grid-column:1/-1}}
 @media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}.out{order:-1}}
@@ -132,7 +136,7 @@ td.nw{white-space:nowrap;font-weight:500}
 <header class="strip">
   <h1>Pay calculator</h1>
   <p>Two jobs, both fortnightly. Paydays, totals and savings goals in AUD.</p>
-  <nav class="tabs" aria-label="Sections"><a href="#pay" id="tabPay">Pay</a><a href="#bills" id="tabBills">Bills</a></nav>
+  <nav class="tabs" aria-label="Sections"><a href="#pay" id="tabPay">Pay</a><a href="#bills" id="tabBills">Bills</a><a href="#family" id="tabFam">Family</a></nav>
 </header>
 
 <main class="wrap" id="viewPay">
@@ -248,6 +252,43 @@ td.nw{white-space:nowrap;font-weight:500}
     <div class="card">
       <h3>Upcoming bills</h3>
       <div class="scroll"><table><thead><tr><th>Due</th><th>Bill</th><th class="r">Amount</th></tr></thead><tbody id="billList"></tbody></table></div>
+    </div>
+  </section>
+</main>
+
+<main class="wrap" id="viewFam" hidden>
+  <section class="inputs" aria-label="Family">
+    <div class="panel">
+      <h2>Family calendar</h2>
+      <div id="famOff">
+        <p class="hint" style="margin-top:0">Put everyone's paydays and bills on one calendar. Each person keeps their own details and the calendar shows them all together.</p>
+        <label for="myName">Your name</label>
+        <input id="myName" placeholder="e.g. Eli" autocomplete="given-name">
+        <button type="button" class="add" id="famCreate" style="border-style:solid;color:#fff;background:var(--a);border-color:var(--a)">Create a family</button>
+        <label for="famIn">Or join with a family code</label>
+        <div class="row" style="grid-template-columns:minmax(0,1fr) auto"><input id="famIn" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKLM"><button type="button" class="add" id="famJoin" style="margin-top:0;border-style:solid;color:var(--ink);padding:0 16px">Join</button></div>
+      </div>
+      <div id="famOn" hidden>
+        <label style="margin-top:0">Family code</label>
+        <div class="row" style="grid-template-columns:minmax(0,1fr) auto;align-items:center"><code id="famCode" style="font:600 18px 'Space Grotesk',monospace;letter-spacing:.04em;overflow-wrap:anywhere"></code><button type="button" class="add" id="famCopy" style="margin-top:0;border-style:solid;color:var(--ink);padding:0 16px">Copy</button></div>
+        <p class="hint">Send this to the people you want on the calendar. They open the app, go to Family and join with it.</p>
+        <label>Members</label>
+        <div class="shifts" id="famMembers"></div>
+        <button type="button" class="add" id="famLeave">Leave this family</button>
+      </div>
+      <p class="hint" id="famMsg" aria-live="polite"></p>
+      <p class="hint">Shared: your name, paydays with amounts, and bills. Not shared: your goals, shifts or job settings.</p>
+    </div>
+  </section>
+  <section class="out" aria-live="polite">
+    <div class="figs" id="ffigs"></div>
+    <div class="card">
+      <div class="calhead"><h2>Everyone's paydays and bills</h2><div class="legend" id="fLegend"></div></div>
+      <div class="cal" id="fcal"></div>
+    </div>
+    <div class="card">
+      <h3>Coming up</h3>
+      <div class="scroll"><table><thead><tr><th>Date</th><th>Who</th><th class="r">Amount</th></tr></thead><tbody id="fList"></tbody></table></div>
     </div>
   </section>
 </main>
@@ -445,7 +486,7 @@ function syncUI(){
 function save(){
   S.sample=false;
   try{localStorage.setItem(KEY,JSON.stringify(S));localStorage.setItem(KEY+'.at',String(Date.now()))}catch(e){}
-  window.syncSoon&&window.syncSoon();
+  window.syncSoon&&window.syncSoon();window.famSoon&&window.famSoon();
 }
 function changed(){save();render()}
 for(const f of fields)$(f).addEventListener('input',()=>{const el=$(f);S[f]=el.type==='number'?(el.value===''?'':+el.value):el.value;changed()});
@@ -470,9 +511,9 @@ $('bills').addEventListener('input',e=>{const t=e.target,i=t.dataset.b;if(i==nul
 $('bills').addEventListener('change',e=>{const t=e.target,i=t.dataset.b;if(i==null||t.tagName!=='SELECT')return;S.bills[i].f=t.value;S.billsSample=false;changed()});
 $('bills').addEventListener('click',e=>{const b=e.target.closest('[data-bdel]');if(!b)return;S.bills.splice(+b.dataset.bdel,1);S.billsSample=false;billsUI();changed()});
 $('addBill').addEventListener('click',()=>{S.bills=S.bills||[];S.bills.push({name:'',amt:0,d:ds(TODAY),f:'month'});S.billsSample=false;billsUI();changed()});
-function route(){const b=location.hash==='#bills';$('viewPay').hidden=b;$('viewBills').hidden=!b;
-  $('tabPay').toggleAttribute('aria-current',!b);$('tabBills').toggleAttribute('aria-current',b);
-  if(b)$('tabBills').setAttribute('aria-current','page');else $('tabPay').setAttribute('aria-current','page')}
+function route(){const h=location.hash==='#bills'?'Bills':location.hash==='#family'?'Fam':'Pay';
+  for(const v of['Pay','Bills','Fam']){$('view'+v).hidden=v!==h;if(v===h)$('tab'+v).setAttribute('aria-current','page');else $('tab'+v).removeAttribute('aria-current')}
+  window.famShown&&h==='Fam'&&window.famShown()}
 window.addEventListener('hashchange',route);route();
 
 // Transfer code
@@ -540,6 +581,81 @@ const FB={projectId:'',apiKey:''};
     });
     $('syncCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(fmt(code));msg('Code copied.')}catch(e){msg('Select the code above to copy it.')}});
     $('syncStop').addEventListener('click',()=>{code=null;id=null;lsSet(CK,null);ui();msg('Sync is off on this device. Your details are still saved here.')});
+  }
+}
+
+// Family calendar (Firestore REST, one document per family code)
+{
+  const ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',COL=['#2f55f5','#f0533a','#0f9d8a','#c026d3','#d97706','#6d4aff','#e11d74','#0284c7'];
+  const norm=c=>c.toUpperCase().replace(/[^A-Z0-9]/g,''),fmt=c=>c.match(/.{1,4}/g).join('-');
+  const hash=async c=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('fam1:'+c)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+  const url=(id,q='')=>`https://firestore.googleapis.com/v1/projects/${FB.projectId}/databases/(default)/documents/families/${id}?key=${FB.apiKey}${q}`;
+  const ready=FB.projectId&&FB.apiKey&&window.crypto?.subtle;
+  let members={},timer=null;
+  const msg=t=>{$('famMsg').textContent=t};
+  const me=()=>S.memberId||(S.memberId='m'+[...crypto.getRandomValues(new Uint8Array(8))].map(b=>ABC[b%32]).join('').toLowerCase());
+  function summary(){
+    const end=TODAY+182,{ev}=events(end),v=e=>S.tax?e.net:e.gross;
+    return{name:S.myName||'Me',at:Date.now(),
+      pays:ev.filter(e=>e.d>=TODAY-14&&e.d<=end).map(e=>({d:e.d,a:Math.round(v(e)*100)/100,j:e.src==='A'?(S.nameA||'Job A'):(S.nameB||'Job B')})),
+      bills:billDates(TODAY-14,end).map(b=>({d:b.d,a:b.amt,n:b.name||'Bill'}))};
+  }
+  async function publish(){
+    if(!S.familyCode)return;
+    const id=await hash(S.familyCode),mid=me();
+    const r=await fetch(url(id,'&updateMask.fieldPaths=members.'+mid),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{members:{mapValue:{fields:{[mid]:{stringValue:JSON.stringify(summary())}}}}}})});
+    if(!r.ok)throw new Error('fam '+r.status);
+  }
+  async function pull(){
+    if(!S.familyCode)return;
+    try{
+      const r=await fetch(url(await hash(S.familyCode)),{cache:'no-store'});
+      if(r.status===404){members={};draw();return}
+      if(!r.ok)throw 0;
+      const f=(await r.json()).fields?.members?.mapValue?.fields||{};members={};
+      for(const k in f){try{members[k]=JSON.parse(f[k].stringValue)}catch(e){}}
+      msg('');draw();
+    }catch(e){msg("Couldn't load the family calendar right now.")}
+  }
+  function draw(){
+    const on=!!S.familyCode;$('famOff').hidden=on;$('famOn').hidden=!on;$('myName').value=S.myName||'';
+    if(on)$('famCode').textContent=fmt(S.familyCode);
+    if(on&&S.memberId)members[S.memberId]=summary();
+    const ids=Object.keys(members).sort((a,b)=>(members[a].name||'').localeCompare(members[b].name||''));
+    const col={};ids.forEach((k,i)=>col[k]=COL[i%COL.length]);
+    const nm=k=>String(members[k].name||'Someone');
+    $('famMembers').innerHTML=ids.map(k=>`<div class="mem"><b><i class="dot" style="background:${col[k]}"></i>${esc(nm(k))}${k===S.memberId?' (you)':''}</b><span>${members[k].at?'updated '+nice(Math.round(Date.UTC(new Date(members[k].at).getFullYear(),new Date(members[k].at).getMonth(),new Date(members[k].at).getDate())/DAY)):''}</span></div>`).join('');
+    $('fLegend').innerHTML=ids.map(k=>`<span><i class="dot" style="background:${col[k]}"></i><b>${esc(nm(k))}</b></span>`).join('')+'<span><i class="dot" style="box-shadow:inset 0 0 0 1.5px var(--mute)"></i>bill</span>';
+    const end=TODAY+S.weeks*7,all=[];
+    for(const k of ids){for(const p of members[k].pays||[])all.push({d:+p.d,a:+p.a||0,k,t:'p',n:p.j});for(const b of members[k].bills||[])all.push({d:+b.d,a:+b.a||0,k,t:'b',n:b.n})}
+    all.sort((x,y)=>x.d-y.d||(x.t<y.t?1:-1));
+    const up=all.filter(e=>e.d>=TODAY&&e.d<=end),in4=up.filter(e=>e.d<TODAY+28);
+    const sum=(l,t)=>l.filter(e=>e.t===t).reduce((s,e)=>s+e.a,0);
+    $('ffigs').innerHTML=[['Family pay, next 4 weeks',short(sum(in4,'p')),ids.length+(ids.length===1?' person':' people')],['Bills, next 4 weeks',short(sum(in4,'b')),in4.filter(e=>e.t==='b').length+' bills'],['Left, next 4 weeks',short(sum(in4,'p')-sum(in4,'b')),'pay minus bills']]
+      .map(([k,n,s],i)=>`<div class="fig${i?'':' hero'}"><div class="k">${k}</div><div class="num">${n}</div><div class="s">${s}</div></div>`).join('');
+    const start=TODAY-((wd(TODAY)+6)%7),days=Math.ceil((end-start+1)/7)*7,by={};
+    for(const e of all)(by[e.d]=by[e.d]||[]).push(e);
+    let h=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(x=>`<div class="h">${x}</div>`).join('');
+    for(let d=start;d<start+days;d++){const t=new Date(d*DAY),dd=t.getUTCDate(),f=dd===1||d===start;
+      h+=`<div class="day${d===TODAY?' today':''}${d<TODAY?' past':''}"><span class="d${f?' m':''}">${f?MO[t.getUTCMonth()]+' ':''}${dd}</span>${(by[d]||[]).map(e=>e.t==='p'?`<span class="chip F" style="background:${col[e.k]}" title="${esc(nm(e.k))}">${short(e.a)}</span>`:`<span class="chip billc" style="box-shadow:inset 0 0 0 1.5px ${col[e.k]}" title="${esc(nm(e.k)+': '+e.n)}">−${short(e.a)}</span>`).join('')}</div>`}
+    $('fcal').innerHTML=h;
+    $('fList').innerHTML=up.length?up.map(e=>`<tr><td class="nw">${nice(e.d)}</td><td><span class="tag"><i class="dot" style="background:${col[e.k]}"></i>${esc(nm(e.k))} <span style="color:var(--mute)">${esc(e.t==='p'?'pay, '+e.n:e.n)}</span></span></td><td class="r${e.t==='b'?' neg':''}">${e.t==='b'?'−':''}${money(e.a)}</td></tr>`).join(''):'<tr><td colspan="3"><div class="empty">'+(on?'Nothing coming up yet.':'Create or join a family to see the shared calendar.')+'</div></td></tr>';
+  }
+  window.famSoon=()=>{if(!S.familyCode||!ready)return;clearTimeout(timer);timer=setTimeout(()=>publish().catch(()=>{}),1500)};
+  window.famShown=()=>{draw();if(ready)pull()};
+  if(!ready){$('famOff').hidden=true;$('famOn').hidden=true;msg('The family calendar needs sync to be set up first.')}
+  else{
+    draw();if(S.familyCode){publish().then(pull).catch(()=>pull())}
+    setInterval(()=>{if(document.visibilityState==='visible'&&!$('viewFam').hidden)pull()},30000);
+    $('myName').addEventListener('input',()=>{S.myName=$('myName').value;changed()});
+    const join=async c=>{if(!S.myName){msg('Add your name first so others know who you are.');$('myName').focus();return}
+      S.familyCode=c;me();changed();msg('Joining…');try{await publish();await pull();msg('You\'re in. Your paydays and bills are on the calendar.')}catch(e){msg("Couldn't reach the family calendar. Try again.");S.familyCode='';changed();draw()}};
+    $('famCreate').addEventListener('click',()=>join([...crypto.getRandomValues(new Uint8Array(12))].map(b=>ABC[b%32]).join('')));
+    $('famJoin').addEventListener('click',()=>{const c=norm($('famIn').value);if(c.length<12){msg('That code looks too short.');return}$('famIn').value='';join(c)});
+    $('famCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(fmt(S.familyCode));msg('Code copied.')}catch(e){msg('Select the code above to copy it.')}});
+    $('famLeave').addEventListener('click',async()=>{
+      try{const id=await hash(S.familyCode);await fetch(url(id,'&updateMask.fieldPaths=members.'+me()),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{members:{mapValue:{fields:{}}}}})})}catch(e){}
+      S.familyCode='';members={};changed();draw();msg('You left the family.')});
   }
 }
 
