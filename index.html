@@ -207,6 +207,18 @@ td.nw{white-space:nowrap;font-weight:500}
       </details>
     </div>
 
+    <div class="panel">
+      <h2>Add to phone calendar</h2>
+      <p class="hint" style="margin-top:0">Puts your paydays and bills into your iPhone or Android calendar. Repeating pays and bills are added as repeating events.</p>
+      <label class="chk"><input type="checkbox" id="icsPay" checked> Paydays</label>
+      <label class="chk"><input type="checkbox" id="icsBills" checked> Bills</label>
+      <label class="chk"><input type="checkbox" id="icsAlarm" checked> Reminder at 9 am on the day</label>
+      <button type="button" class="add" id="icsGo" style="border-style:solid;color:#fff;background:var(--a);border-color:var(--a)">Add to calendar</button>
+      <p class="hint" id="icsMsg" aria-live="polite"></p>
+      <details><summary class="hint" style="cursor:pointer">How it works</summary>
+      <p class="hint"><b>iPhone:</b> tap Add to calendar, then Add All. If you're in the Home Screen app and nothing happens, open the app's link in Safari and try there.<br><b>Android:</b> tap Add to calendar, open the downloaded file and choose your calendar app.<br>After you change shifts or bills, add again. Events with the same name update on Google Calendar. On iPhone, delete the old "Pay" events first so you don't get doubles.</p></details>
+    </div>
+
     <div class="panel" style="border-color:color-mix(in srgb,var(--b) 45%,var(--line))">
       <h2>Erase everything</h2>
       <p class="hint" style="margin-top:0">Deletes all your jobs, shifts, bills and goals on this device and in your synced copy, so your other devices clear too. It also takes you out of any family. Shared family items stay for the others.</p>
@@ -304,7 +316,8 @@ td.nw{white-space:nowrap;font-weight:500}
       <h2>Shared goals</h2>
       <div class="shifts" id="fGoals"></div>
       <button type="button" class="add" id="fAddGoal">Add shared goal</button>
-      <button type="button" class="add" id="famLeave" style="margin-top:18px">Leave this family</button>
+      <button type="button" class="add" id="famIcs" style="margin-top:18px;border-style:solid;color:#fff;background:var(--a);border-color:var(--a)">Add family calendar to phone</button>
+      <button type="button" class="add" id="famLeave">Leave this family</button>
     </div>
   </section>
   <section class="out" aria-live="polite">
@@ -691,6 +704,7 @@ const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc
     $('fGoalOut').innerHTML=goals.length?goals.map(g=>{const a=+g.amt||0,sv=+g.saved||0,p=a?Math.min(100,sv/a*100):0;return`<div class="gi${sv>=a&&a?' done':''}"><b>${esc(g.name||'Goal')}</b><span class="when">${a?Math.round(p)+'%':''}</span><span class="sub">${money(sv)} of ${money(a)}</span><span></span><div class="bar"><i style="width:${p}%"></i></div></div>`}).join(''):'<div class="empty">'+(on?'Add a shared goal on the left.':'Create or join a family first.')+'</div>';
     $('fList').innerHTML=up.length?up.map(e=>`<tr><td class="nw">${nice(e.d)}</td><td>${e.t==='p'?`<span class="tag"><i class="dot da"></i>${esc(e.n)}</span>`:esc(e.n)}</td><td class="r${e.t==='b'?' neg':''}">${e.t==='b'?'−':''}${money(e.a)}</td></tr>`).join(''):'<tr><td colspan="3"><div class="empty">'+(on?'Nothing coming up yet.':'Create or join a family to see the shared calendar.')+'</div></td></tr>';
   }
+  window.famItems=()=>items;
   window.famLeaveNow=()=>S.familyCode&&ready?put('members',me(),null):Promise.resolve();
   window.famSoon=()=>{if(!S.familyCode||!ready)return;clearTimeout(timer);timer=setTimeout(()=>publish().catch(()=>{}),1500)};
   window.famShown=()=>{draw();if(ready)pull()};
@@ -715,6 +729,50 @@ const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc
       try{await put('members',me(),null)}catch(e){}
       S.familyCode='';members={};items={};changed();draw();msg('You left the family.')});
   }
+}
+
+// Phone calendar (.ics)
+{
+  const dt=n=>{const t=new Date(n*DAY);return t.getUTCFullYear()+pad(t.getUTCMonth()+1)+pad(t.getUTCDate())};
+  const tx=v=>String(v).replace(/\\/g,'\\\\').replace(/[,;]/g,m=>'\\'+m).replace(/\n/g,'\\n');
+  const RR={week:'FREQ=WEEKLY',fortnight:'FREQ=WEEKLY;INTERVAL=2',month:'FREQ=MONTHLY',quarter:'FREQ=MONTHLY;INTERVAL=3',year:'FREQ=YEARLY'};
+  const fold=l=>{const o=[];while(l.length>74){o.push(l.slice(0,74));l=' '+l.slice(74)}o.push(l);return o.join('\r\n')};
+  function ics(evs,cal){
+    const now=new Date(),stamp=now.getUTCFullYear()+pad(now.getUTCMonth()+1)+pad(now.getUTCDate())+'T'+pad(now.getUTCHours())+pad(now.getUTCMinutes())+'00Z';
+    const L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Pay Calculator//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH','X-WR-CALNAME:'+tx(cal)];
+    for(const e of evs){
+      L.push('BEGIN:VEVENT','UID:'+e.uid+'@pay-calculator','DTSTAMP:'+stamp,'DTSTART;VALUE=DATE:'+dt(e.d),'DTEND;VALUE=DATE:'+dt(e.d+1),'SUMMARY:'+tx(e.t),'TRANSP:TRANSPARENT');
+      if(e.rr)L.push('RRULE:'+e.rr);
+      if(e.note)L.push('DESCRIPTION:'+tx(e.note));
+      if($('icsAlarm').checked)L.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+tx(e.t),'TRIGGER;RELATED=START:PT9H','END:VALARM');
+      L.push('END:VEVENT');
+    }
+    L.push('END:VCALENDAR');return L.map(fold).join('\r\n')+'\r\n';
+  }
+  function give(text,name,msgEl){
+    const blob=new Blob([text],{type:'text/calendar;charset=utf-8'}),u=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
+    msgEl.textContent='Calendar file made. Your phone should offer to add the events.';
+  }
+  const idOf=s=>[...String(s)].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7).toString(36);
+  $('icsGo').addEventListener('click',()=>{
+    const out=[],v=e=>S.tax?e.net:e.gross,nA=S.nameA||'Job A',nB=S.nameB||'Job B';
+    if($('icsPay').checked){
+      const{ev}=events(TODAY+365);
+      const a=ev.find(e=>e.src==='A'&&e.d>=TODAY);
+      if(a)out.push({uid:'payA',d:a.d,rr:RR.fortnight,t:'Payday: '+nA+' '+short(v(a)),note:(S.tax?'Take-home estimate':'Gross')+' '+money(v(a))});
+      for(const e of ev)if(e.src==='B'&&e.d>=TODAY-14)out.push({uid:'payB-'+e.d,d:e.d,t:'Payday: '+nB+' '+short(v(e)),note:e.shifts+' shifts'+(S.modeB==='hourly'?', '+e.hrs+' h':'')});
+    }
+    if($('icsBills').checked)(S.bills||[]).forEach((b,i)=>{if(!b.d)return;out.push({uid:'bill-'+i+'-'+idOf(b.name),d:dn(b.d),rr:RR[b.f],t:'Bill: '+(b.name||'Bill')+' '+short(+b.amt||0),note:money(+b.amt||0)})});
+    if(!out.length){$('icsMsg').textContent='Nothing to add yet. Add a payday date or a bill first.';return}
+    give(ics(out,'Pay'),'pay-calendar.ics',$('icsMsg'));
+  });
+  $('famIcs')?.addEventListener('click',()=>{
+    const it=window.famItems?window.famItems():{},out=[];
+    for(const k in it){const x=it[k];if(!x.d||x.k==='goal')continue;out.push({uid:'fam-'+k,d:dn(x.d),rr:RR[x.f],t:(x.k==='inc'?'Family income: ':'Family bill: ')+(x.name||'')+' '+short(+x.amt||0),note:money(+x.amt||0)})}
+    if(!out.length){$('famMsg').textContent='Add some family income or bills first.';return}
+    give(ics(out,'Family'),'family-calendar.ics',$('famMsg'));
+  });
 }
 
 // Erase everything
