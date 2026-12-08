@@ -215,6 +215,20 @@ td.nw{white-space:nowrap;font-weight:500}
       <label class="chk"><input type="checkbox" id="icsAlarm" checked> Reminder at 9 am on the day</label>
       <button type="button" class="add" id="icsGo" style="border-style:solid;color:#fff;background:var(--a);border-color:var(--a)">Add to calendar</button>
       <p class="hint" id="icsMsg" aria-live="polite"></p>
+      <div id="feedBox" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+        <h3 style="font-size:17px;margin:0 0 4px">Live calendar link</h3>
+        <p class="hint" style="margin-top:0">Subscribe once and your phone calendar updates by itself when you change things here. Uses the choices above.</p>
+        <div id="feedOff"><button type="button" class="add" id="feedMake" style="border-style:solid;color:var(--ink)">Create my calendar link</button></div>
+        <div id="feedOn" hidden>
+          <a class="add" id="feedSub" style="display:flex;align-items:center;justify-content:center;text-decoration:none;border-style:solid;color:#fff;background:var(--a);border-color:var(--a)">Subscribe on iPhone</a>
+          <label>Your private link</label>
+          <div class="row" style="grid-template-columns:minmax(0,1fr) auto;align-items:center"><code id="feedUrl" style="font-size:13px;overflow-wrap:anywhere"></code><button type="button" class="add" id="feedCopy" style="margin-top:0;border-style:solid;color:var(--ink);padding:0 16px">Copy</button></div>
+          <p class="hint"><b>Android:</b> on a computer, open calendar.google.com, go to Other calendars, then + and From URL, and paste the link. It shows on your phone after that. Google checks for changes every few hours. iPhone checks as often as you set in Settings, Calendar, Accounts, Fetch.</p>
+          <p class="hint">Keep the link private: anyone with it can see your paydays and bills. It can't change anything.</p>
+          <button type="button" class="add" id="feedNew">Make a new link (old one stops working)</button>
+        </div>
+        <p class="hint" id="feedMsg" aria-live="polite"></p>
+      </div>
       <details><summary class="hint" style="cursor:pointer">How it works</summary>
       <p class="hint"><b>iPhone:</b> tap Add to calendar, then Add All. If you're in the Home Screen app and nothing happens, open the app's link in Safari and try there.<br><b>Android:</b> tap Add to calendar, open the downloaded file and choose your calendar app.<br>After you change shifts or bills, add again. Events with the same name update on Google Calendar. On iPhone, delete the old "Pay" events first so you don't get doubles.</p></details>
     </div>
@@ -530,7 +544,7 @@ function syncUI(){
 function save(){
   S.sample=false;
   try{localStorage.setItem(KEY,JSON.stringify(S));localStorage.setItem(KEY+'.at',String(Date.now()))}catch(e){}
-  window.syncSoon&&window.syncSoon();window.famSoon&&window.famSoon();
+  window.syncSoon&&window.syncSoon();window.famSoon&&window.famSoon();window.feedSoon&&window.feedSoon();
 }
 function changed(){save();render()}
 for(const f of fields)$(f).addEventListener('input',()=>{const el=$(f);S[f]=el.type==='number'?(el.value===''?'':+el.value):el.value;changed()});
@@ -755,7 +769,7 @@ const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc
     msgEl.textContent='Calendar file made. Your phone should offer to add the events.';
   }
   const idOf=s=>[...String(s)].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7).toString(36);
-  $('icsGo').addEventListener('click',()=>{
+  function personal(){
     const out=[],v=e=>S.tax?e.net:e.gross,nA=S.nameA||'Job A',nB=S.nameB||'Job B';
     if($('icsPay').checked){
       const{ev}=events(TODAY+365);
@@ -764,9 +778,39 @@ const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc
       for(const e of ev)if(e.src==='B'&&e.d>=TODAY-14)out.push({uid:'payB-'+e.d,d:e.d,t:'Payday: '+nB+' '+short(v(e)),note:e.shifts+' shifts'+(S.modeB==='hourly'?', '+e.hrs+' h':'')});
     }
     if($('icsBills').checked)(S.bills||[]).forEach((b,i)=>{if(!b.d)return;out.push({uid:'bill-'+i+'-'+idOf(b.name),d:dn(b.d),rr:RR[b.f],t:'Bill: '+(b.name||'Bill')+' '+short(+b.amt||0),note:money(+b.amt||0)})});
+    return out;
+  }
+  $('icsGo').addEventListener('click',()=>{
+    const out=personal();
     if(!out.length){$('icsMsg').textContent='Nothing to add yet. Add a payday date or a bill first.';return}
     give(ics(out,'Pay'),'pay-calendar.ics',$('icsMsg'));
   });
+  // live feed: the app writes the finished .ics to feeds/<id>; a tiny Cloudflare Worker serves it
+  const FEED_BASE='';
+  const feedReady=FB.projectId&&FB.apiKey;
+  for(const id of['icsPay','icsBills','icsAlarm']){if(S[id]!=null)$(id).checked=!!S[id];$(id).addEventListener('change',()=>{S[id]=$(id).checked;changed()})}
+  const feedUrl=()=>FEED_BASE+'/f/'+S.feedId+'.ics';
+  function feedUI(){
+    const on=!!S.feedId;$('feedOff').hidden=on;$('feedOn').hidden=!on;
+    if(!FEED_BASE||!feedReady){$('feedOff').hidden=true;$('feedOn').hidden=true;$('feedMsg').textContent='Coming soon: being set up.';return}
+    if(on){$('feedUrl').textContent=feedUrl();$('feedSub').href=feedUrl().replace(/^https:/,'webcal:')}
+  }
+  let ft=null,lastIcs='';
+  async function feedPush(){
+    if(!S.feedId||!feedReady)return;
+    const text=ics(personal(),'Pay');if(text.replace(/DTSTAMP:\S+/g,'')===lastIcs)return;
+    const r=await fetch(`https://firestore.googleapis.com/v1/projects/${FB.projectId}/databases/(default)/documents/feeds/${S.feedId}?key=${FB.apiKey}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{ics:{stringValue:text},at:{integerValue:String(Date.now())}}})});
+    if(!r.ok)throw new Error('feed '+r.status);lastIcs=text.replace(/DTSTAMP:\S+/g,'');
+  }
+  window.feedSoon=()=>{if(!S.feedId)return;clearTimeout(ft);ft=setTimeout(()=>feedPush().catch(()=>{}),2000)};
+  const newId=()=>[...crypto.getRandomValues(new Uint8Array(32))].map(b=>'abcdefghijklmnopqrstuvwxyz234567'[b%32]).join('');
+  async function make(){S.feedId=newId();lastIcs='';changed();feedUI();$('feedMsg').textContent='Creating…';
+    try{await feedPush();$('feedMsg').textContent='Your link is ready.'}catch(e){$('feedMsg').textContent="Couldn't create the link. Check your connection and try again.";S.feedId='';changed();feedUI()}}
+  $('feedMake').addEventListener('click',make);
+  $('feedNew').addEventListener('click',async()=>{const old=S.feedId;await make();
+    if(old&&S.feedId!==old)fetch(`https://firestore.googleapis.com/v1/projects/${FB.projectId}/databases/(default)/documents/feeds/${old}?key=${FB.apiKey}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{ics:{stringValue:''},at:{integerValue:String(Date.now())}}})}).catch(()=>{})});
+  $('feedCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(feedUrl());$('feedMsg').textContent='Link copied.'}catch(e){$('feedMsg').textContent='Select the link above to copy it.'}});
+  feedUI();window.feedSoon();
   $('famIcs')?.addEventListener('click',()=>{
     const it=window.famItems?window.famItems():{},out=[];
     for(const k in it){const x=it[k];if(!x.d||x.k==='goal')continue;out.push({uid:'fam-'+k,d:dn(x.d),rr:RR[x.f],t:(x.k==='inc'?'Family income: ':'Family bill: ')+(x.name||'')+' '+short(+x.amt||0),note:money(+x.amt||0)})}

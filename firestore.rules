@@ -12,6 +12,17 @@ service cloud.firestore {
         && request.resource.data.at is int;
       allow list, delete: if false;
     }
+    // Calendar feeds: the finished .ics text at an unguessable 32-character id.
+    // Read by the calendar link, written by the app. Holds nothing else.
+    match /feeds/{id} {
+      allow get: if id.size() == 32;
+      allow create, update: if id.size() == 32
+        && request.resource.data.keys().hasOnly(['ics', 'at'])
+        && request.resource.data.ics is string
+        && request.resource.data.ics.size() < 500000
+        && request.resource.data.at is int;
+      allow list, delete: if false;
+    }
     // One document per family code (also hashed). Each member writes
     // their own entry in the members map: their paydays and bills.
     match /families/{id} {
