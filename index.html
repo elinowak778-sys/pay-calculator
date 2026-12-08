@@ -206,6 +206,19 @@ td.nw{white-space:nowrap;font-weight:500}
       <p class="hint" id="codeMsg" aria-live="polite"></p>
       </details>
     </div>
+
+    <div class="panel" style="border-color:color-mix(in srgb,var(--b) 45%,var(--line))">
+      <h2>Erase everything</h2>
+      <p class="hint" style="margin-top:0">Deletes all your jobs, shifts, bills and goals on this device and in your synced copy, so your other devices clear too. It also takes you out of any family. Shared family items stay for the others.</p>
+      <button type="button" class="add" id="eraseBtn" style="border-style:solid;color:var(--b);border-color:var(--b)">Erase everything</button>
+      <div id="eraseConfirm" hidden style="margin-top:12px;padding:14px;border-radius:12px;background:color-mix(in srgb,var(--b) 12%,var(--card))">
+        <p style="margin:0 0 4px;font-weight:600">Are you sure? This can't be undone.</p>
+        <label for="eraseType">Type ERASE to confirm</label>
+        <input id="eraseType" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <div class="row" style="margin-top:10px"><button type="button" class="add" id="eraseCancel" style="margin-top:0;border-style:solid;color:var(--ink)">Cancel</button><button type="button" class="add" id="eraseYes" disabled style="margin-top:0;border-style:solid;color:#fff;background:var(--b);border-color:var(--b)">Erase</button></div>
+      </div>
+      <p class="hint" id="eraseMsg" aria-live="polite"></p>
+    </div>
   </section>
 
   <section class="out" aria-live="polite">
@@ -581,6 +594,7 @@ const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc
     }catch(e){msg("Couldn't sync right now. Your changes are saved on this device and will sync later.")}
     finally{busy=false}
   }
+  window.syncPushNow=()=>code&&ready?push():Promise.resolve();
   window.syncSoon=()=>{if(!code)return;clearTimeout(timer);timer=setTimeout(()=>push().catch(()=>msg("Couldn't sync right now. Will try again.")),1200)};
   const ready=FB.projectId&&FB.apiKey&&window.crypto?.subtle;
   if(!ready){$('syncOff').hidden=true;$('syncOn').hidden=true;msg('Sync is not set up yet. Use a transfer code below for now.')}
@@ -677,6 +691,7 @@ const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc
     $('fGoalOut').innerHTML=goals.length?goals.map(g=>{const a=+g.amt||0,sv=+g.saved||0,p=a?Math.min(100,sv/a*100):0;return`<div class="gi${sv>=a&&a?' done':''}"><b>${esc(g.name||'Goal')}</b><span class="when">${a?Math.round(p)+'%':''}</span><span class="sub">${money(sv)} of ${money(a)}</span><span></span><div class="bar"><i style="width:${p}%"></i></div></div>`}).join(''):'<div class="empty">'+(on?'Add a shared goal on the left.':'Create or join a family first.')+'</div>';
     $('fList').innerHTML=up.length?up.map(e=>`<tr><td class="nw">${nice(e.d)}</td><td>${e.t==='p'?`<span class="tag"><i class="dot da"></i>${esc(e.n)}</span>`:esc(e.n)}</td><td class="r${e.t==='b'?' neg':''}">${e.t==='b'?'−':''}${money(e.a)}</td></tr>`).join(''):'<tr><td colspan="3"><div class="empty">'+(on?'Nothing coming up yet.':'Create or join a family to see the shared calendar.')+'</div></td></tr>';
   }
+  window.famLeaveNow=()=>S.familyCode&&ready?put('members',me(),null):Promise.resolve();
   window.famSoon=()=>{if(!S.familyCode||!ready)return;clearTimeout(timer);timer=setTimeout(()=>publish().catch(()=>{}),1500)};
   window.famShown=()=>{draw();if(ready)pull()};
   if(!ready){$('famOff').hidden=true;$('famOn').hidden=true;msg('The family calendar needs sync to be set up first.')}
@@ -700,6 +715,26 @@ const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc
       try{await put('members',me(),null)}catch(e){}
       S.familyCode='';members={};items={};changed();draw();msg('You left the family.')});
   }
+}
+
+// Erase everything
+{
+  const BLANK={nameA:'Job A',anchorA:'',modeA:'fixed',amtA:0,rateA:0,hoursA:0,tftA:true,nameB:'Job B',modeB:'hourly',amtB:0,rateB:0,shifts:[],tftB:false,tax:false,weeks:12,goals:[],saveMode:'pct',saveAmt:0,saved:0,afterBills:true,bills:[],billsSample:false,sample:false};
+  const box=$('eraseConfirm'),yes=$('eraseYes'),t=$('eraseType');
+  $('eraseBtn').addEventListener('click',()=>{box.hidden=false;t.value='';yes.disabled=true;t.focus()});
+  $('eraseCancel').addEventListener('click',()=>{box.hidden=true;t.value=''});
+  t.addEventListener('input',()=>{yes.disabled=t.value.trim().toUpperCase()!=='ERASE'});
+  yes.addEventListener('click',async()=>{
+    yes.disabled=true;$('eraseMsg').textContent='Erasing…';
+    try{await window.famLeaveNow?.()}catch(e){}
+    S=JSON.parse(JSON.stringify(BLANK));
+    try{localStorage.setItem(KEY,JSON.stringify(S));localStorage.setItem(KEY+'.at',String(Date.now()))}catch(e){}
+    let cloudOk=true;try{await window.syncPushNow?.()}catch(e){cloudOk=false}
+    try{for(const k of Object.keys(localStorage))if(k.startsWith(KEY))localStorage.removeItem(k)}catch(e){}
+    try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+    $('eraseMsg').textContent=cloudOk?'Everything is erased.':"Erased on this device, but the synced copy couldn't be reached. Erase again on another device when you're online.";
+    setTimeout(()=>{location.hash='';location.reload()},cloudOk?900:4000);
+  });
 }
 
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
