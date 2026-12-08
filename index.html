@@ -181,12 +181,26 @@ td.nw{white-space:nowrap;font-weight:500}
     </div>
 
     <div class="panel">
-      <h2>Move to another device</h2>
-      <p class="hint" style="margin-top:0">Copy this code on one device, then paste it here on the other to bring all your details across.</p>
+      <h2>Sync between devices</h2>
+      <div id="syncOff">
+        <p class="hint" style="margin-top:0">Start syncing to get a private code. Enter that code once on your other devices and your details stay the same everywhere.</p>
+        <button type="button" class="add" id="syncStart" style="border-style:solid;color:#fff;background:var(--a);border-color:var(--a)">Start syncing</button>
+        <label for="syncIn">Already have a code?</label>
+        <div class="row" style="grid-template-columns:minmax(0,1fr) auto"><input id="syncIn" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKLM-NPQR"><button type="button" class="add" id="syncUse" style="margin-top:0;border-style:solid;color:var(--ink);padding:0 16px">Use code</button></div>
+      </div>
+      <div id="syncOn" hidden>
+        <label style="margin-top:0">Your sync code</label>
+        <div class="row" style="grid-template-columns:minmax(0,1fr) auto;align-items:center"><code id="syncCode" style="font:600 18px 'Space Grotesk',monospace;letter-spacing:.04em;overflow-wrap:anywhere"></code><button type="button" class="add" id="syncCopy" style="margin-top:0;border-style:solid;color:var(--ink);padding:0 16px">Copy</button></div>
+        <p class="hint">Enter this on your other devices. Keep it to yourself: anyone with it can see and change your details.</p>
+        <button type="button" class="add" id="syncStop">Stop syncing on this device</button>
+      </div>
+      <p class="hint" id="syncMsg" aria-live="polite"></p>
+      <details style="margin-top:12px"><summary class="hint" style="cursor:pointer">Or use a one-time transfer code</summary>
       <button type="button" class="add" id="copyCode" style="border-style:solid;color:var(--ink)">Copy transfer code</button>
       <label for="codeIn">Paste a code here</label>
       <div class="row" style="grid-template-columns:minmax(0,1fr) auto"><input id="codeIn" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="PAY1:…"><button type="button" class="add" id="loadCode" style="margin-top:0;border-style:solid;color:var(--ink);padding:0 16px">Load</button></div>
       <p class="hint" id="codeMsg" aria-live="polite"></p>
+      </details>
     </div>
   </section>
 
@@ -430,8 +444,8 @@ function syncUI(){
 }
 function save(){
   S.sample=false;
-  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
-  
+  try{localStorage.setItem(KEY,JSON.stringify(S));localStorage.setItem(KEY+'.at',String(Date.now()))}catch(e){}
+  window.syncSoon&&window.syncSoon();
 }
 function changed(){save();render()}
 for(const f of fields)$(f).addEventListener('input',()=>{const el=$(f);S[f]=el.type==='number'?(el.value===''?'':+el.value):el.value;changed()});
@@ -471,6 +485,63 @@ $('loadCode').addEventListener('click',()=>{
   try{const v=dec($('codeIn').value);if(!v||typeof v!=='object'||!('anchorA' in v))throw 0;
     S=Object.assign(JSON.parse(JSON.stringify(SAMPLE)),v);S.sample=false;syncUI();changed();$('codeIn').value='';$('codeMsg').textContent='Loaded. Your details are saved on this device now.'}
   catch(e){$('codeMsg').textContent="That code didn't work. Copy it again and paste the whole thing."}});
+
+// Sync (Firestore REST, one document per sync code)
+const FB={projectId:'',apiKey:''};
+{
+  const CK=KEY+'.code',ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
+  const norm=c=>c.toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const fmt=c=>c.match(/.{1,4}/g).join('-');
+  const hash=async c=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('pay1:'+c)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+  const url=id=>`https://firestore.googleapis.com/v1/projects/${FB.projectId}/databases/(default)/documents/syncs/${id}?key=${FB.apiKey}`;
+  let code=lsGet(CK),id=null,timer=null,busy=false,lastSync=0;
+  const msg=t=>{$('syncMsg').textContent=t};
+  const ui=()=>{$('syncOff').hidden=!!code;$('syncOn').hidden=!code;if(code)$('syncCode').textContent=fmt(code)};
+  const localAt=()=>+lsGet(KEY+'.at')||0;
+  async function push(){
+    if(!code)return;id=id||await hash(code);
+    const at=localAt()||Date.now();
+    const r=await fetch(url(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:{state:{stringValue:JSON.stringify(S)},at:{integerValue:String(at)}}})});
+    if(!r.ok)throw new Error('push '+r.status);
+    lastSync=Date.now();msg('Synced.');
+  }
+  async function pull(){
+    if(!code||busy)return;busy=true;
+    try{
+      id=id||await hash(code);
+      const r=await fetch(url(id),{cache:'no-store'});
+      if(r.status===404){await push();return}
+      if(!r.ok)throw new Error('pull '+r.status);
+      const j=await r.json(),rat=+(j.fields?.at?.integerValue||0),st=j.fields?.state?.stringValue;
+      if(st&&rat>localAt()){
+        S=Object.assign(JSON.parse(JSON.stringify(SAMPLE)),JSON.parse(st));S.sample=false;
+        lsSet(KEY,JSON.stringify(S));lsSet(KEY+'.at',String(rat));syncUI();render();
+      }else if(localAt()>rat){await push()}
+      lastSync=Date.now();msg('Synced.');
+    }catch(e){msg("Couldn't sync right now. Your changes are saved on this device and will sync later.")}
+    finally{busy=false}
+  }
+  window.syncSoon=()=>{if(!code)return;clearTimeout(timer);timer=setTimeout(()=>push().catch(()=>msg("Couldn't sync right now. Will try again.")),1200)};
+  const ready=FB.projectId&&FB.apiKey&&window.crypto?.subtle;
+  if(!ready){$('syncOff').hidden=true;$('syncOn').hidden=true;msg('Sync is not set up yet. Use a transfer code below for now.')}
+  else{
+    ui();if(code)pull();
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pull()});
+    setInterval(()=>{if(document.visibilityState==='visible')pull()},30000);
+    $('syncStart').addEventListener('click',async()=>{
+      const r=crypto.getRandomValues(new Uint8Array(16));code=[...r].map(b=>ABC[b%32]).join('');id=null;
+      lsSet(CK,code);if(!localAt())lsSet(KEY+'.at',String(Date.now()));ui();msg('Turning on…');
+      try{await push();msg('Sync is on. Now enter this code on your other device.')}catch(e){msg("Couldn't reach the sync server. Try again.");code=null;lsSet(CK,null);ui()}
+    });
+    $('syncUse').addEventListener('click',async()=>{
+      const c=norm($('syncIn').value);if(c.length<12){msg('That code looks too short. Check it and try again.');return}
+      code=c;id=null;lsSet(CK,c);lsSet(KEY+'.at','0');ui();$('syncIn').value='';msg('Connecting…');await pull();
+    });
+    $('syncCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(fmt(code));msg('Code copied.')}catch(e){msg('Select the code above to copy it.')}});
+    $('syncStop').addEventListener('click',()=>{code=null;id=null;lsSet(CK,null);ui();msg('Sync is off on this device. Your details are still saved here.')});
+  }
+}
 
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 
