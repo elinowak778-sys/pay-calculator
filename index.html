@@ -786,7 +786,7 @@ const FB={projectId:'pay-calc-1f182',apiKey:'AIzaSyB8rY63pQ47D0EMwtjJ0ZSu6ULr3Xc
     give(ics(out,'Pay'),'pay-calendar.ics',$('icsMsg'));
   });
   // live feed: the app writes the finished .ics to feeds/<id>; a tiny Cloudflare Worker serves it
-  const FEED_BASE='';
+  const FEED_BASE='https://pay-ics.elinowak778.workers.dev';
   const feedReady=FB.projectId&&FB.apiKey;
   for(const id of['icsPay','icsBills','icsAlarm']){if(S[id]!=null)$(id).checked=!!S[id];$(id).addEventListener('change',()=>{S[id]=$(id).checked;changed()})}
   const feedUrl=()=>FEED_BASE+'/f/'+S.feedId+'.ics';
